@@ -1,0 +1,166 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: #f8fbf7;
+    color: #132437;
+    font-family:
+      Inter, ui-rounded, "SF Pro Rounded", "Avenir Next", system-ui, -apple-system, BlinkMacSystemFont,
+      "Segoe UI", sans-serif;
+    font-synthesis: none;
+    line-height: 1.35;
+  }
+
+  button {
+    color: inherit;
+    font: inherit;
+    letter-spacing: 0;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+
+  button:focus-visible {
+    outline: 5px solid rgba(126, 91, 239, 0.45);
+    outline-offset: 4px;
+  }
+}
+
+@layer components {
+  .toilet-visual {
+    position: relative;
+    display: grid;
+    width: min(640px, 100%);
+    aspect-ratio: 1.8 / 1;
+    align-items: center;
+    grid-template-columns: 1fr 1fr;
+    gap: clamp(22px, 4vw, 46px);
+  }
+
+  .planet {
+    position: absolute;
+    z-index: 2;
+    display: grid;
+    width: clamp(74px, 12vw, 112px);
+    aspect-ratio: 1;
+    place-items: center;
+    border: 5px solid white;
+    border-radius: 999px;
+    color: white;
+    font-size: clamp(0.86rem, 1.8vw, 1.08rem);
+    font-weight: 900;
+    box-shadow: 0 14px 34px rgba(16, 37, 62, 0.18);
+  }
+
+  .planet-earth {
+    top: 4%;
+    left: 4%;
+    background: linear-gradient(145deg, #58c27d, #4aa8ff);
+  }
+
+  .planet-space {
+    right: 4%;
+    bottom: 7%;
+    background: linear-gradient(145deg, #16324f, #7e5bef);
+  }
+
+  .basin {
+    position: relative;
+    display: grid;
+    min-height: 170px;
+    place-items: center;
+    border: 8px solid white;
+    border-radius: 40% 40% 46% 46% / 38% 38% 52% 52%;
+    background:
+      radial-gradient(circle at 50% 58%, rgba(255, 255, 255, 0.95) 0 17%, transparent 18%),
+      radial-gradient(circle at 50% 57%, rgba(19, 36, 55, 0.18) 0 31%, transparent 32%),
+      linear-gradient(180deg, #dff3ff, #ffffff);
+    box-shadow: 0 22px 55px rgba(16, 37, 62, 0.16);
+  }
+
+  .basin span {
+    display: block;
+    width: 26%;
+    aspect-ratio: 1;
+    border-radius: 999px;
+    background: #132437;
+  }
+
+  .basin-earth::after {
+    position: absolute;
+    bottom: -34px;
+    width: 22px;
+    height: 54px;
+    border-radius: 999px;
+    background: #0f9f9a;
+    content: "";
+  }
+
+  .basin-space {
+    background:
+      radial-gradient(circle at 50% 58%, rgba(255, 255, 255, 0.95) 0 15%, transparent 16%),
+      conic-gradient(
+        from 0deg,
+        rgba(74, 168, 255, 0.4),
+        rgba(247, 201, 72, 0.4),
+        rgba(243, 111, 95, 0.36),
+        rgba(74, 168, 255, 0.4)
+      ),
+      linear-gradient(180deg, #eef9ff, #ffffff);
+  }
+
+  .basin-space::after {
+    position: absolute;
+    right: -34px;
+    width: 70px;
+    height: 24px;
+    border-radius: 999px;
+    background: #f36f5f;
+    content: "";
+  }
+
+  .air-path {
+    position: absolute;
+    right: 21%;
+    z-index: 3;
+    width: 30%;
+    height: 40%;
+    border: 7px solid transparent;
+    border-top-color: #f7c948;
+    border-right-color: #4aa8ff;
+    border-radius: 999px;
+  }
+
+  .path-one {
+    top: 22%;
+    transform: rotate(24deg);
+  }
+
+  .path-two {
+    bottom: 12%;
+    transform: rotate(205deg) scale(0.78);
+  }
+
+  @media (max-width: 680px) {
+    .toilet-visual {
+      aspect-ratio: 1.25 / 1;
+    }
+
+    .basin {
+      min-height: 124px;
+      border-width: 6px;
+    }
+  }
+}
