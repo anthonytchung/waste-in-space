@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { compareColumns, learnCards, quizQuestions } from "./content";
 import { playCounterSound, type CounterSound } from "./sounds";
 import type {
@@ -13,7 +13,6 @@ import type {
 } from "./types";
 
 const storageKey = "space-toilet-challenge-counter";
-const leaderboardStorageKey = "space-toilet-challenge-leaderboard";
 const soundStorageKey = "space-toilet-challenge-sound";
 
 const initialCounter: CounterState = {
@@ -70,15 +69,101 @@ const iconLabels: Record<IconName, string> = {
   target: "⌖",
 };
 
+const nameEmojis = ["😀", "😎", "🤩", "🥳", "🫡", "🤓", "😂", "🚀", "🛸", "🌙", "🪐", "⭐", "☄️", "🌍", "🚽", "💩", "🧻", "🫧"];
+const nameAdjectives = ["Mighty", "Sneaky", "Wobbly", "Grumpy", "Zany", "Fancy", "Soggy", "Spooky", "Fuzzy", "Goofy", "Clumsy", "Wiggly", "Shiny", "Zippy", "Bouncy", "Cranky", "Fluffy", "Sassy", "Dizzy", "Speedy", "Chunky", "Sparky", "Slimy", "Turbo", "Brave"];
+const nameNouns = ["Commander", "Cadet", "Pilot", "Engineer", "Explorer", "Captain", "Ranger", "Scout", "Flusher", "Mechanic", "Navigator", "Ace", "Rookie", "Legend", "Recruit"];
+
+type AstronautName = { emoji: string; adjective: string; noun: string };
+
+function pickRandom<T>(arr: T[]): T {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+function generateAstronautName(): AstronautName {
+  return { emoji: pickRandom(nameEmojis), adjective: pickRandom(nameAdjectives), noun: pickRandom(nameNouns) };
+}
+
+function formatAstronautName({ emoji, adjective, noun }: AstronautName) {
+  return `${emoji} ${adjective} ${noun}`;
+}
+
 function App() {
   const [screen, setScreen] = useState<Screen>("home");
   const [counterState, setCounterState] = useState<ExhibitCounterState>(loadCounterState);
   const [expandedCards, setExpandedCards] = useState<Set<string>>(new Set());
   const [quizAnswers, setQuizAnswers] = useState<Record<string, string>>({});
   const [isResetOpen, setIsResetOpen] = useState(false);
-  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>(loadLeaderboard);
-  const [challengerName, setChallengerName] = useState("");
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [generatedName, setGeneratedName] = useState<AstronautName>(generateAstronautName);
+  const [showPostGameModal, setShowPostGameModal] = useState(false);
+  const [idleSecondsLeft, setIdleSecondsLeft] = useState<number | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(loadSoundPreference);
+  const wsRef = useRef<WebSocket | null>(null);
+  const lastActivityRef = useRef<number>(Date.now());
+
+  useEffect(() => {
+    fetch("/api/leaderboard")
+      .then((r) => r.json())
+      .then((data: unknown) => {
+        if (Array.isArray(data)) {
+          setLeaderboard((data as unknown[]).filter(isLeaderboardEntry));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    function connect() {
+      if (cancelled) return;
+      const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${protocol}//${location.host}/ws`);
+      wsRef.current = ws;
+
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data as string) as unknown;
+          if (Array.isArray(data)) {
+            setLeaderboard((data as unknown[]).filter(isLeaderboardEntry));
+          }
+        } catch {}
+      };
+
+      ws.onclose = () => {
+        if (!cancelled) setTimeout(connect, 3000);
+      };
+    }
+
+    connect();
+    return () => {
+      cancelled = true;
+      wsRef.current?.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (screen === "home") {
+      setIdleSecondsLeft(null);
+      return;
+    }
+
+    const interval = setInterval(() => {
+      const secondsIdle = Math.floor((Date.now() - lastActivityRef.current) / 1000);
+      if (secondsIdle >= 30) {
+        navigate("home");
+        setIdleSecondsLeft(null);
+      } else if (secondsIdle >= 25) {
+        setIdleSecondsLeft(30 - secondsIdle);
+      } else {
+        setIdleSecondsLeft(null);
+      }
+    }, 1000);
+
+    return () => clearInterval(interval);
+  // navigate is stable (only calls setters); screen is the real dep
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen]);
 
   const activeCounter = counterState.counters[counterState.activeMode];
   const stats = useMemo(() => getStats(activeCounter), [activeCounter]);
@@ -143,28 +228,30 @@ function App() {
     playSound("reset");
     persistCounterState(freshExhibitCounter());
     setIsResetOpen(false);
+    setGeneratedName(generateAstronautName());
   }
 
   function saveLeaderboardScore() {
-    const name = challengerName.trim().replace(/\s+/g, " ").slice(0, 24);
-    if (!name || stats.attempts === 0) {
-      return;
-    }
+    if (stats.attempts === 0) return;
 
     const entry: LeaderboardEntry = {
       id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-      name,
+      name: formatAstronautName(generatedName),
       mode: counterState.activeMode,
       attempts: stats.attempts,
       captures: stats.captures,
       captureRate: stats.captureRate,
       savedAt: new Date().toISOString(),
     };
-    const nextLeaderboard = [...leaderboard, entry].sort(sortLeaderboard);
 
-    setLeaderboard(nextLeaderboard);
-    localStorage.setItem(leaderboardStorageKey, JSON.stringify(nextLeaderboard));
+    fetch("/api/leaderboard", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(entry),
+    }).catch(() => {});
+
     playSound("capture");
+    setShowPostGameModal(true);
   }
 
   function updateActiveCounter(getNextCounter: (counter: CounterState) => CounterState) {
@@ -210,13 +297,13 @@ function App() {
     challenge: (
       <ChallengeScreen
         activeMode={counterState.activeMode}
-        challengerName={challengerName}
+        generatedName={generatedName}
         counter={activeCounter}
         leaderboard={challengeLeaderboardPreview}
         stats={stats}
         onMake={recordMake}
         onMiss={recordMiss}
-        onChallengerNameChange={setChallengerName}
+        onReroll={() => setGeneratedName(generateAstronautName())}
         onModeChange={setMode}
         onReset={() => setIsResetOpen(true)}
         onSaveScore={saveLeaderboardScore}
@@ -236,15 +323,30 @@ function App() {
     ),
   };
 
+  function recordActivity() {
+    lastActivityRef.current = Date.now();
+    if (idleSecondsLeft !== null) setIdleSecondsLeft(null);
+  }
+
   return (
     <Shell
       canGoHome={screen !== "home"}
+      idleSecondsLeft={idleSecondsLeft}
       onHome={() => navigate("home")}
+      onPointerDown={recordActivity}
       onSoundToggle={toggleSound}
       soundEnabled={soundEnabled}
     >
       {screens[screen]}
       {isResetOpen && <ResetDialog onCancel={() => setIsResetOpen(false)} onConfirm={resetCounter} />}
+      {showPostGameModal && (
+        <PostGameModal
+          captureRate={stats.captureRate}
+          onLeaderboard={() => { setShowPostGameModal(false); navigate("leaderboard"); }}
+          onPlayAgain={() => { setShowPostGameModal(false); resetCounter(); }}
+          onQuiz={() => { setShowPostGameModal(false); navigate("quiz"); }}
+        />
+      )}
     </Shell>
   );
 }
@@ -284,19 +386,6 @@ function loadCounterState(): ExhibitCounterState {
 
 function loadSoundPreference() {
   return localStorage.getItem(soundStorageKey) !== "false";
-}
-
-function loadLeaderboard() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(leaderboardStorageKey) || "[]") as unknown;
-    if (!Array.isArray(saved)) {
-      return [];
-    }
-
-    return saved.filter(isLeaderboardEntry).sort(sortLeaderboard);
-  } catch {
-    return [];
-  }
 }
 
 function isLeaderboardEntry(entry: unknown): entry is LeaderboardEntry {
@@ -395,18 +484,32 @@ function getStats(counter: CounterState) {
 function Shell({
   canGoHome,
   children,
+  idleSecondsLeft,
   onHome,
+  onPointerDown,
   onSoundToggle,
   soundEnabled,
 }: {
   canGoHome: boolean;
   children: ReactNode;
+  idleSecondsLeft: number | null;
   onHome: () => void;
+  onPointerDown: () => void;
   onSoundToggle: () => void;
   soundEnabled: boolean;
 }) {
   return (
-    <section className="min-h-screen overflow-hidden bg-[linear-gradient(140deg,rgba(74,168,255,0.16),transparent_34%),linear-gradient(330deg,rgba(247,201,72,0.22),transparent_35%),#f8fbf7] px-4 py-4 text-ink sm:px-6 sm:py-6 lg:px-8 lg:py-8">
+    <section
+      className="min-h-screen overflow-hidden bg-[linear-gradient(140deg,rgba(74,168,255,0.16),transparent_34%),linear-gradient(330deg,rgba(247,201,72,0.22),transparent_35%),#f8fbf7] px-4 py-4 text-ink sm:px-6 sm:py-6 lg:px-8 lg:py-8"
+      onPointerDown={onPointerDown}
+    >
+      {idleSecondsLeft !== null && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center">
+          <div className="rounded-full bg-ink/80 px-6 py-3 text-lg font-black text-white shadow-xl">
+            Returning to start in {idleSecondsLeft}…
+          </div>
+        </div>
+      )}
       <div className="mx-auto flex min-h-[calc(100vh-2rem)] w-full max-w-[1180px] flex-col gap-5 sm:min-h-[calc(100vh-3rem)] lg:min-h-[calc(100vh-4rem)] lg:gap-8">
         <header className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -508,10 +611,10 @@ function HomeButton({
 
 function ChallengeScreen({
   activeMode,
-  challengerName,
+  generatedName,
   counter,
   leaderboard,
-  onChallengerNameChange,
+  onReroll,
   onMake,
   onModeChange,
   onMiss,
@@ -522,11 +625,11 @@ function ChallengeScreen({
   stats,
 }: {
   activeMode: ToiletMode;
-  challengerName: string;
+  generatedName: AstronautName;
   counter: CounterState;
   leaderboard: LeaderboardEntry[];
   stats: ReturnType<typeof getStats>;
-  onChallengerNameChange: (name: string) => void;
+  onReroll: () => void;
   onMake: () => void;
   onModeChange: (mode: ToiletMode) => void;
   onMiss: () => void;
@@ -571,18 +674,20 @@ function ChallengeScreen({
             <p className="text-sm font-black uppercase tracking-[0.08em] text-teal">Challenger</p>
             <h2 className="text-3xl font-black leading-none">Add A Score</h2>
           </div>
-          <label className="grid gap-2 text-lg font-black text-muted" htmlFor="challenger-name">
-            Name
-            <input
-              className="min-h-16 rounded-lg border-2 border-ink/15 bg-paper px-4 text-2xl font-black text-ink outline-none transition focus:border-sky"
-              id="challenger-name"
-              maxLength={24}
-              placeholder="Type name"
-              type="text"
-              value={challengerName}
-              onChange={(event) => onChallengerNameChange(event.target.value)}
-            />
-          </label>
+          <div className="flex items-center gap-3 rounded-lg border-2 border-ink/15 bg-paper p-3">
+            <span className="text-5xl leading-none">{generatedName.emoji}</span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-2xl font-black">{generatedName.adjective} {generatedName.noun}</p>
+              <p className="text-sm font-extrabold uppercase tracking-[0.04em] text-teal">Your crew name</p>
+            </div>
+            <button
+              className="shrink-0 rounded-lg bg-navy px-4 py-3 text-lg font-black text-white shadow-lg transition active:scale-[0.98]"
+              type="button"
+              onClick={onReroll}
+            >
+              ↻ Re-roll
+            </button>
+          </div>
           <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
             <div className="rounded-lg bg-paper p-4 ring-2 ring-ink/10">
               <p className="text-sm font-black uppercase tracking-[0.08em] text-teal">Current Score</p>
@@ -596,7 +701,7 @@ function ChallengeScreen({
             <button
               className="min-h-16 rounded-lg bg-[#168a5b] px-6 text-xl font-black text-white shadow-xl transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
               type="button"
-              disabled={!challengerName.trim() || stats.attempts === 0}
+              disabled={stats.attempts === 0}
               onClick={onSaveScore}
             >
               Save Score
@@ -801,7 +906,7 @@ function FullLeaderboardScreen({ entries }: { entries: LeaderboardEntry[] }) {
   return (
     <section className="flex flex-1 flex-col gap-5 lg:gap-7">
       <ScreenHeading eyebrow="Hall Of Fame" title="Full Leaderboard">
-        Every saved participant on this iPad, sorted by makes and success rate.
+        Every saved participant, sorted by makes and success rate.
       </ScreenHeading>
 
       <section className="grid gap-3 sm:grid-cols-3">
@@ -972,6 +1077,66 @@ function ScreenHeading({
       <p className="text-sm font-black uppercase tracking-[0.08em] text-teal lg:text-lg">{eyebrow}</p>
       <h1 className="text-[clamp(2.4rem,6vw,5.2rem)] font-black leading-[0.95]">{title}</h1>
       <p className="max-w-[760px] text-[clamp(1.2rem,2.5vw,1.7rem)] font-bold text-muted">{children}</p>
+    </div>
+  );
+}
+
+function PostGameModal({
+  captureRate,
+  onLeaderboard,
+  onPlayAgain,
+  onQuiz,
+}: {
+  captureRate: number;
+  onLeaderboard: () => void;
+  onPlayAgain: () => void;
+  onQuiz: () => void;
+}) {
+  const { headline, fact } =
+    captureRate >= 70
+      ? {
+          headline: "Space toilet engineer!",
+          fact: "NASA calls this the suction seal — you've got the technique down. Real space toilets use the same airflow principle to capture waste without gravity.",
+        }
+      : captureRate >= 40
+        ? {
+            headline: "Getting there.",
+            fact: "Real space toilets use airflow because gravity doesn't pull waste down in orbit. Even astronauts need training to get the seal right.",
+          }
+        : {
+            headline: "That's the hard part.",
+            fact: "Even astronauts need training. If the suction seal breaks, waste floats — that's exactly the problem NASA engineers had to solve.",
+          };
+
+  return (
+    <div className="fixed inset-0 z-10 grid place-items-center bg-ink/60 p-6">
+      <section
+        className="w-full max-w-xl rounded-lg bg-white p-6 shadow-[0_24px_80px_rgba(0,0,0,0.28)] sm:p-9"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="postgame-title"
+      >
+        <p className="text-sm font-black uppercase tracking-[0.08em] text-teal">Score saved!</p>
+        <h2 id="postgame-title" className="mt-1 text-[clamp(2rem,4.5vw,3rem)] font-black leading-tight">
+          {headline}
+        </h2>
+        <p className="mt-3 text-xl font-bold text-muted">{fact}</p>
+
+        <div className="mt-6 grid gap-3">
+          <p className="text-sm font-black uppercase tracking-[0.08em] text-muted">What's next?</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <ActionButton label="Take the Mini Quiz" tone="primary" onClick={onQuiz} />
+            <ActionButton label="View Leaderboard" tone="success" onClick={onLeaderboard} />
+          </div>
+          <button
+            className="min-h-14 w-full rounded-lg px-4 text-lg font-black text-muted ring-2 ring-ink/15 transition active:scale-[0.98]"
+            type="button"
+            onClick={onPlayAgain}
+          >
+            Play Again
+          </button>
+        </div>
+      </section>
     </div>
   );
 }
